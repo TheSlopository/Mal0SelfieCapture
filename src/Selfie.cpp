@@ -33,6 +33,8 @@ namespace Mal0SC::Selfie
 			RE::NiPoint3 dir;
 			std::filesystem::path file;
 			float        savedFov = 0.0f;
+			float        fovSetting = 30.0f;  // the game's FOV number, corrected toward her picture's width
+			bool         fovLogged = false;
 			bool         hidMenus = false;
 			int          ticks = 0;
 			int          phaseTicks = 0;
@@ -87,34 +89,121 @@ namespace Mal0SC::Selfie
 			return best;
 		}
 
+		// Mal0's pose table (SKSE\Plugins\Mal0Menu_Selfie.txt): her camera and aim point for each of
+		// her own poses (and close-ups), in her own frame (x right, y front, z up).
+		struct TableShot
+		{
+			RE::NiPoint3 camera;
+			RE::NiPoint3 aim;
+		};
+
+		struct Table
+		{
+			bool                                    loaded = false;
+			std::vector<std::pair<std::string, int>> poseRanks;   // name -> rank
+			std::vector<std::pair<int, TableShot>>   poses;       // rank -> shot
+			std::vector<std::pair<int, TableShot>>   closeUps;    // rank -> shot
+		};
+
+		Table g_table;
+
+		void LoadTable()
+		{
+			if (g_table.loaded) {
+				return;
+			}
+			g_table.loaded = true;
+			std::ifstream file{ "Data/SKSE/Plugins/Mal0Menu_Selfie.txt" };
+			if (!file) {
+				logger::warn("Mal0Menu_Selfie.txt not found: aiming at her body for every pose");
+				return;
+			}
+			std::string line;
+			while (std::getline(file, line)) {
+				std::istringstream in(line);
+				std::string        kind;
+				in >> kind;
+				try {
+					if (kind == "pose") {
+						int         rank;
+						std::string name, idea;
+						TableShot   shot;
+						in >> rank >> name >> idea >> shot.camera.x >> shot.camera.y >> shot.camera.z >> shot.aim.x >> shot.aim.y >> shot.aim.z;
+						if (in) {
+							g_table.poseRanks.emplace_back(name, rank);
+							g_table.poses.emplace_back(rank, shot);
+						}
+					} else if (kind == "close") {
+						int          rank;
+						std::string  bone;
+						RE::NiPoint3 point;
+						TableShot    shot;
+						in >> rank >> bone >> point.x >> point.y >> point.z >> shot.camera.x >> shot.camera.y >> shot.camera.z >> shot.aim.x >> shot.aim.y >> shot.aim.z;
+						if (in) {
+							g_table.closeUps.emplace_back(rank, shot);
+						}
+					}
+				} catch (...) {
+				}
+			}
+			logger::info("pose table: {} poses, {} close-ups", g_table.poses.size(), g_table.closeUps.size());
+		}
+
+		std::optional<TableShot> FindTableShot(const std::string& a_pose, bool a_closeUp)
+		{
+			LoadTable();
+			// the settled line may say "07_butt close-up": the name is the first word
+			const auto name = a_pose.substr(0, a_pose.find(' '));
+			const auto rank = std::ranges::find(g_table.poseRanks, name, &std::pair<std::string, int>::first);
+			if (rank == g_table.poseRanks.end()) {
+				return std::nullopt;
+			}
+			const auto& list = a_closeUp ? g_table.closeUps : g_table.poses;
+			const auto  it = std::ranges::find(list, rank->second, &std::pair<int, TableShot>::first);
+			return it != list.end() ? std::optional(it->second) : std::nullopt;
+		}
+
+		RE::NiPoint3 NodePosition(RE::Actor* a_actor, std::string_view a_node, const RE::NiPoint3& a_fallback)
+		{
+			if (const auto root = a_actor->Get3D()) {
+				if (const auto node = root->GetObjectByName(RE::BSFixedString(a_node.data()))) {
+					return node->world.translate;
+				}
+			}
+			return a_fallback;
+		}
+
 		// Mal0 logs the camera's spot and its distance to the point it looks at, not the point.
-		// Her aim points sit on (or near) her own vertical axis, so that point is where a sphere of
-		// that radius round the camera meets her axis; of the two answers, the one nearer her middle.
+		// For her own poses the table has both; she moves the camera along that line (a longer
+		// or wider lens) and round her, so the camera's height over the aim point scales with the
+		// logged distance and the rest of the way is level, toward her. Pack poses have no table
+		// entry: the aim is between her head and pelvis.
 		RE::NiPoint3 SolveAim(const Shot& a_shot, RE::Actor* a_mal0)
 		{
 			const auto feet = a_mal0->GetPosition();
-			float      headZ = feet.z + 120.0f;
-			if (const auto root = a_mal0->Get3D()) {
-				if (const auto head = root->GetObjectByName(RE::BSFixedString(kHeadNode.data()))) {
-					headZ = head->world.translate.z;
+			const auto head = NodePosition(a_mal0, kHeadNode, feet + RE::NiPoint3{ 0.0f, 0.0f, 120.0f });
+			const auto pelvis = NodePosition(a_mal0, "NPC Pelvis [Pelv]"sv, feet + RE::NiPoint3{ 0.0f, 0.0f, 60.0f });
+
+			if (const auto table = FindTableShot(a_shot.pose, a_shot.closeUp)) {
+				const auto  diff = table->camera - table->aim;
+				const float length = Length(diff);
+				const float d = a_shot.aimDistance;
+				if (length > 1.0f && d > 1.0f) {
+					const float scale = d / length;
+					const float rise = diff.z * scale;  // camera over the aim point
+					const float level = std::sqrt(std::max(d * d - rise * rise, 0.0f));
+					auto        toward = RE::NiPoint3{ feet.x - a_shot.camera.x, feet.y - a_shot.camera.y, 0.0f };
+					toward = Normalized(toward);
+					RE::NiPoint3 aim{ a_shot.camera.x + toward.x * level, a_shot.camera.y + toward.y * level, a_shot.camera.z - rise };
+					logger::info("aim ({}{}): table camera {:.0f} over its aim, x {:.2f} -> {:.0f} over; aim {:.0f} above her feet (head {:.0f}, pelvis {:.0f})",
+						a_shot.pose, a_shot.closeUp ? ", close-up" : "", diff.z, scale, rise, aim.z - feet.z, head.z - feet.z, pelvis.z - feet.z);
+					return aim;
 				}
 			}
-			const float middle = feet.z + 0.55f * (headZ - feet.z);
 
-			const float dx = a_shot.camera.x - feet.x;
-			const float dy = a_shot.camera.y - feet.y;
-			const float across = std::sqrt(dx * dx + dy * dy);
-			const float d = a_shot.aimDistance;
-
-			RE::NiPoint3 aim{ feet.x, feet.y, middle };
-			if (d > across) {
-				const float up = std::sqrt(d * d - across * across);
-				const float low = a_shot.camera.z - up;
-				const float high = a_shot.camera.z + up;
-				aim.z = std::abs(low - middle) <= std::abs(high - middle) ? low : high;
-			}
-			logger::info("aim: her feet ({:.0f}, {:.0f}, {:.0f}), head {:.0f}; the camera {:.0f} across, {:.0f} from its aim -> aim height {:.0f} ({:.0f} above her feet)",
-				feet.x, feet.y, feet.z, headZ, across, d, aim.z, aim.z - feet.z);
+			RE::NiPoint3 aim{ (head.x + pelvis.x) * 0.5f, (head.y + pelvis.y) * 0.5f, (head.z + pelvis.z) * 0.5f };
+			logger::info("aim ({}, not in her table): between her head and pelvis, {:.0f} above her feet (head {:.0f}, pelvis {:.0f})",
+				a_shot.pose, aim.z - feet.z, head.z - feet.z, pelvis.z - feet.z);
 			return aim;
 		}
 
@@ -157,7 +246,7 @@ namespace Mal0SC::Selfie
 			a_free->verticalDirection = 0;
 			Aim(a_free, g_state.dir, a_convention);
 			if (const auto camera = RE::PlayerCamera::GetSingleton()) {
-				camera->GetRuntimeData2().worldFOV = g_state.shot.fov;
+				camera->GetRuntimeData2().worldFOV = g_state.fovSetting;
 			}
 		}
 
@@ -170,6 +259,37 @@ namespace Mal0SC::Selfie
 			// A Gamebryo camera looks along its own X axis.
 			const auto forward = camera->world.rotate.GetVectorX();
 			return AngleDegrees(forward, g_state.dir);
+		}
+
+		// The picture's real width, from the render camera's frustum (tangents at unit distance).
+		float MeasureAcross()
+		{
+			const auto camera = RE::Main::WorldRootCamera();
+			if (!camera) {
+				return 0.0f;
+			}
+			const auto& f = camera->GetRuntimeData2().viewFrustum;
+			return (std::atan(f.fRight) - std::atan(f.fLeft)) * 57.29578f;
+		}
+
+		// Mal0's lens number is the console's fov; the log also gives the width her picture has.
+		// The game's own number does not map to that 1 : 1 on every screen, so it is nudged until
+		// the frame is as wide as hers.
+		void AdjustFov()
+		{
+			auto&       s = g_state;
+			const float target = s.shot.acrossDegrees;
+			const float actual = MeasureAcross();
+			if (target <= 0.0f || actual <= 1.0f) {
+				return;
+			}
+			if (!s.fovLogged) {
+				logger::info("lens: fov {:.1f} gives {:.1f} deg across, her picture has {:.0f}", s.fovSetting, actual, target);
+				s.fovLogged = true;
+			}
+			if (std::abs(actual - target) > 0.3f) {
+				s.fovSetting = std::clamp(s.fovSetting * target / actual, 5.0f, 150.0f);
+			}
 		}
 
 		std::filesystem::path PictureFile(const std::string& a_pose)
@@ -241,6 +361,7 @@ namespace Mal0SC::Selfie
 			switch (s.phase) {
 			case Phase::kCalibrate:
 				{
+					AdjustFov();
 					if (s.phaseTicks <= kTicksPerCandidate) {
 						Place(free, s.candidate);
 						return;
@@ -268,10 +389,14 @@ namespace Mal0SC::Selfie
 					return;
 				}
 			case Phase::kSettle:
+				AdjustFov();
 				Place(free, g_convention);
 				if (s.phaseTicks >= Config::Get().settleFrames) {
 					if (Config::Get().debug) {
 						logger::info("before the picture: the view is {:.1f} deg off the aim", MeasureError());
+					}
+					{
+						logger::info("lens at the picture: fov {:.1f}, {:.1f} deg across (hers {:.0f})", s.fovSetting, MeasureAcross(), s.shot.acrossDegrees);
 					}
 					Capture::Request(s.file);
 					s.phase = Phase::kWait;
@@ -331,6 +456,7 @@ namespace Mal0SC::Selfie
 			s.dir = Normalized(s.aim - s.shot.camera);
 			s.file = PictureFile(s.shot.pose);
 			s.savedFov = camera->GetRuntimeData2().worldFOV;
+			s.fovSetting = s.shot.fov;
 
 			if (config.hideProps) {
 				if (const auto root = RE::Main::WorldRootNode()) {

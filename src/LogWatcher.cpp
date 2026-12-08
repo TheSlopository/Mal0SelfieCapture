@@ -11,12 +11,26 @@ namespace Mal0SC::LogWatcher
 		//   selfie: her pose 06_cozy has settled after 1.12 s (head still for 0.30 s): the picture, from
 		//   (8512, 1808, 254), 149 units from its aim point, lens fov 30 (39 deg across), level; ...
 		const std::regex kSettled{
-			R"(her pose (.+?) has settled after .*?the picture, from \((-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)\), ([0-9.]+) units from its aim point, lens fov ([0-9.]+))",
+			R"(her pose (.+?) has settled after .*?the picture, from \((-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)\), ([0-9.]+) units from its aim point, lens fov ([0-9.]+)(?: \(([0-9.]+) deg across\))?)",
 			std::regex::optimize
 		};
 
+		// Earlier, when she picks it: "selfie: her shot: 07_butt (butt), a close-up, lens fov 50 ..."
+		const std::regex kShot{ R"(her shot: (\S+) \(([^)]*)\)(, a close-up)?)", std::regex::optimize };
+
+		std::string g_lastShotPose;
+		bool        g_lastShotCloseUp = false;
+
 		void HandleLine(const std::string& a_line)
 		{
+			if (a_line.find("her shot: ") != std::string::npos) {
+				std::smatch m;
+				if (std::regex_search(a_line, m, kShot)) {
+					g_lastShotPose = m[1].str();
+					g_lastShotCloseUp = m[3].matched;
+				}
+				return;
+			}
 			if (a_line.find("has settled after") == std::string::npos) {
 				if (Config::Get().debug && a_line.find("selfie:") != std::string::npos) {
 					logger::info("Mal0 log: {}", a_line.substr(0, 300));
@@ -35,8 +49,10 @@ namespace Mal0SC::LogWatcher
 			shot.camera = RE::NiPoint3{ std::stof(m[2].str()), std::stof(m[3].str()), std::stof(m[4].str()) };
 			shot.aimDistance = std::stof(m[5].str());
 			shot.fov = std::stof(m[6].str());
-			logger::info("Mal0 settled into {}: camera ({:.0f}, {:.0f}, {:.0f}), {:.0f} units from its aim, fov {:.0f}",
-				shot.pose, shot.camera.x, shot.camera.y, shot.camera.z, shot.aimDistance, shot.fov);
+			shot.acrossDegrees = m[7].matched ? std::stof(m[7].str()) : 0.0f;
+			shot.closeUp = g_lastShotCloseUp && shot.pose.starts_with(g_lastShotPose) && !g_lastShotPose.empty();
+			logger::info("Mal0 settled into {}: camera ({:.0f}, {:.0f}, {:.0f}), {:.0f} units from its aim, fov {:.0f} ({:.0f} deg across){}",
+				shot.pose, shot.camera.x, shot.camera.y, shot.camera.z, shot.aimDistance, shot.fov, shot.acrossDegrees, shot.closeUp ? ", a close-up" : "");
 			Selfie::Queue(std::move(shot));
 		}
 
