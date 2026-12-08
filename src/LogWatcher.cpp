@@ -1,0 +1,112 @@
+#include "LogWatcher.h"
+
+#include "Config.h"
+#include "Selfie.h"
+
+namespace Mal0SC::LogWatcher
+{
+	namespace
+	{
+		// Mal0.dll 4.20.0 writes, the moment the picture is due:
+		//   selfie: her pose 06_cozy has settled after 1.12 s (head still for 0.30 s): the picture, from
+		//   (8512, 1808, 254), 149 units from its aim point, lens fov 30 (39 deg across), level; ...
+		const std::regex kSettled{
+			R"(her pose (.+?) has settled after .*?the picture, from \((-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)\), ([0-9.]+) units from its aim point, lens fov ([0-9.]+))",
+			std::regex::optimize
+		};
+
+		void HandleLine(const std::string& a_line)
+		{
+			if (a_line.find("has settled after") == std::string::npos) {
+				if (Config::Get().debug && a_line.find("selfie:") != std::string::npos) {
+					logger::info("Mal0 log: {}", a_line.substr(0, 300));
+				}
+				return;
+			}
+
+			std::smatch m;
+			if (!std::regex_search(a_line, m, kSettled)) {
+				logger::warn("a 'settled' line in Mal0's log that this plugin cannot read (a newer Mal0?): {}", a_line.substr(0, 400));
+				return;
+			}
+
+			Selfie::Shot shot;
+			shot.pose = m[1].str();
+			shot.camera = RE::NiPoint3{ std::stof(m[2].str()), std::stof(m[3].str()), std::stof(m[4].str()) };
+			shot.aimDistance = std::stof(m[5].str());
+			shot.fov = std::stof(m[6].str());
+			logger::info("Mal0 settled into {}: camera ({:.0f}, {:.0f}, {:.0f}), {:.0f} units from its aim, fov {:.0f}",
+				shot.pose, shot.camera.x, shot.camera.y, shot.camera.z, shot.aimDistance, shot.fov);
+			Selfie::Queue(std::move(shot));
+		}
+
+		void Run()
+		{
+			const auto& config = Config::Get();
+			const auto  path = config.logFile;
+
+			std::error_code ec;
+			// Only what is written from now on; Mal0 starts a fresh log each game start.
+			std::uintmax_t offset = std::filesystem::exists(path, ec) ? std::filesystem::file_size(path, ec) : 0;
+			if (ec) {
+				offset = 0;
+			}
+			std::string partial;
+			bool        reportedMissing = false;
+
+			logger::info("following {} from byte {}", path.string(), offset);
+
+			for (;;) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(config.pollMs));
+
+				const auto size = std::filesystem::file_size(path, ec);
+				if (ec) {
+					if (!reportedMissing) {
+						logger::warn("{} is not there (yet): waiting for it", path.string());
+						reportedMissing = true;
+					}
+					offset = 0;
+					partial.clear();
+					continue;
+				}
+				reportedMissing = false;
+
+				if (size < offset) {  // a new log was started
+					offset = 0;
+					partial.clear();
+				}
+				if (size == offset) {
+					continue;
+				}
+
+				// MSVC's streams open files shared, so Mal0 keeps writing while this reads.
+				std::ifstream file(path, std::ios::binary);
+				if (!file) {
+					continue;
+				}
+				file.seekg(static_cast<std::streamoff>(offset));
+				std::string chunk(static_cast<std::size_t>(size - offset), '\0');
+				file.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+				chunk.resize(static_cast<std::size_t>(file.gcount()));
+				offset += chunk.size();
+
+				partial += chunk;
+				std::size_t start = 0;
+				for (auto nl = partial.find('\n'); nl != std::string::npos; nl = partial.find('\n', start)) {
+					auto line = partial.substr(start, nl - start);
+					if (!line.empty() && line.back() == '\r') {
+						line.pop_back();
+					}
+					HandleLine(line);
+					start = nl + 1;
+				}
+				partial.erase(0, start);
+			}
+		}
+	}
+
+	void Start()
+	{
+		std::thread(Run).detach();
+	}
+}

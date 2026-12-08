@@ -1,0 +1,105 @@
+name: Build
+
+# Manual builds (Actions tab or `gh workflow run build.yml`) to save Actions minutes;
+# pushing a v* tag builds and publishes a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # windows-latest has the VS 2026 toolset, which CommonLib's prebuilt bundle needs;
+    # with an older MSVC it silently compiles CommonLib from source (~16 minutes).
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write  # only used to publish a release from a v* tag
+    env:
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg_binary_cache,readwrite"
+      VCPKG_DOWNLOADS: ${{ github.workspace }}/vcpkg_downloads
+      VCPKG_FORCE_SYSTEM_BINARIES: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Set up MSVC
+        uses: TheMrMilchmann/setup-msvc-dev@v4.0.0
+        with:
+          arch: x64
+
+      - name: Set up vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: 00c5775211f45cd08b37fce0484b4cb940e422ab
+          runVcpkgInstall: false
+
+      - name: Cache vcpkg downloads and packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ github.workspace }}/vcpkg_downloads
+            ${{ github.workspace }}/vcpkg_binary_cache
+          key: vcpkg-x64-windows-static-md-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'extern/CommonLibSSE-NG/cmake/ports/**') }}
+          restore-keys: vcpkg-x64-windows-static-md-
+
+      # Version from project() in CMakeLists.txt. Manual builds are "0.1.0-dev.<run>";
+      # a v* tag must match the version and builds the release "0.1.0".
+      - name: Work out the version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path CMakeLists.txt -Pattern '^\s*VERSION\s+([0-9.]+)').Matches[0].Groups[1].Value
+          $short = "${{ github.sha }}".Substring(0, 7)
+          if ("${{ github.ref }}".StartsWith("refs/tags/v")) {
+            if ("${{ github.ref_name }}" -ne "v$version") {
+              Write-Output "::error::Tag ${{ github.ref_name }} does not match CMakeLists.txt version $version"
+              exit 1
+            }
+            $name = "Mal0SelfieCapture-$version"
+            $build = "release+$short"
+          } else {
+            $name = "Mal0SelfieCapture-$version-dev.${{ github.run_number }}"
+            $build = "dev.${{ github.run_number }}+$short"
+          }
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "build=$build" >> $env:GITHUB_OUTPUT
+          Write-Output "Building $name ($build)"
+
+      - name: Configure
+        run: cmake --preset release -DMAL0SC_BUILD="${{ steps.version.outputs.build }}"
+
+      - name: Build
+        run: cmake --build --preset release
+
+      - name: Check that the prebuilt CommonLib was used
+        shell: pwsh
+        run: |
+          if (-not (Get-ChildItem build/release/extern/CommonLibSSE-NG/.prebuilt -Recurse -Filter CommonLibSSE.lib -ErrorAction SilentlyContinue)) {
+            Write-Output "::warning::Prebuilt CommonLib was not used; it was compiled from source."
+          }
+
+      - name: Upload mod
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.name }}
+          path: build/release/dist/
+          if-no-files-found: error
+
+      - name: Zip for release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: Compress-Archive -Path build/release/dist/* -DestinationPath "${{ steps.version.outputs.name }}.zip"
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ steps.version.outputs.name }}
+          files: ${{ steps.version.outputs.name }}.zip
