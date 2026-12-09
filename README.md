@@ -23,7 +23,7 @@ Her own settings still apply (saving pictures, toast, loading screens). On 1.6.1
 does nothing.
 
 I currently have a workering renderer patch for 1.5.97 that restores the full function with zero jank, 
-but due to nexus rules I'm unsure if I can post it there but I'll probably just make it's repo public.
+but due to nexus rules I'm unsure if I can post it there and I'll probably just make it's repo public.
 
 ## Requirements
 
