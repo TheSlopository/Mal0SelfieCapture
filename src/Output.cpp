@@ -80,27 +80,49 @@ namespace Mal0SC::Output
 			return std::filesystem::path("Mal0");
 		}
 
-		// The game's own screenshot name and its next free number, as Mal0 names hers; the game's
-		// counter moves past it so your own next screenshot does not overwrite it.
-		std::string NextScreenshotName(const std::filesystem::path& a_folder)
+		struct ShotName
 		{
-			std::string base = "ScreenShot";
+			std::filesystem::path folder;  // where the picture goes
+			std::string           stem;    // file name without ".png", e.g. "ScreenShot164"
+		};
+
+		// The game's own screenshot name and its next free number, as Mal0 names hers; the game's
+		// counter moves past it so your own next screenshot does not overwrite it. The game's
+		// sScreenShotBaseName may be a bare name ("ScreenShot", relative to the game folder) or a
+		// whole path ("E:\...\Skyrim Special Edition\ScreenShot"): only its last part names the
+		// file, the rest is the folder.
+		ShotName NextScreenshotName(const std::filesystem::path& a_gameDir, const std::filesystem::path& a_override)
+		{
+			std::filesystem::path base = "ScreenShot";
 			if (const auto s = GameSetting("sScreenShotBaseName:Display"); s && s->GetString() && *s->GetString()) {
 				base = s->GetString();
 			}
-			const auto  indexSetting = GameSetting("iScreenShotIndex:Display");
-			std::int32_t index = indexSetting ? indexSetting->data.i : 0;
+			ShotName result;
+			std::string prefix = base.filename().string();
+			if (prefix.empty()) {
+				prefix = "ScreenShot";
+			}
+			if (!a_override.empty()) {
+				result.folder = a_override;
+			} else if (base.has_parent_path()) {
+				result.folder = base.is_absolute() ? base.parent_path() : a_gameDir / base.parent_path();
+			} else {
+				result.folder = a_gameDir;
+			}
 
+			const auto   indexSetting = GameSetting("iScreenShotIndex:Display");
+			std::int32_t index = indexSetting ? indexSetting->data.i : 0;
 			std::error_code ec;
 			for (int guard = 0; guard < 100000; ++guard, ++index) {
-				if (!std::filesystem::exists(a_folder / std::format("{}{}.png", base, index), ec)) {
+				if (!std::filesystem::exists(result.folder / std::format("{}{}.png", prefix, index), ec)) {
 					break;
 				}
 			}
 			if (indexSetting) {
 				indexSetting->data.i = index + 1;
 			}
-			return std::format("{}{}", base, index);
+			result.stem = std::format("{}{}", prefix, index);
+			return result;
 		}
 
 		void AppendJson(const std::filesystem::path& a_file, const std::string& a_line)
@@ -167,8 +189,9 @@ namespace Mal0SC::Output
 
 		const auto mal0Dir = MyGamesMal0();
 		const auto gameDir = std::filesystem::current_path();
-		const auto pictureDir = config.outputDir.empty() ? gameDir : config.outputDir;
-		const auto name = NextScreenshotName(pictureDir);
+		const auto shot = NextScreenshotName(gameDir, config.outputDir);
+		const auto pictureDir = shot.folder;
+		const auto name = shot.stem;
 		const auto date = GameDate();
 		const auto place = Place();
 
