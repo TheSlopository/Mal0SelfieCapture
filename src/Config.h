@@ -16,7 +16,7 @@ namespace Mal0SC
 		bool                  notify = true;
 		int                   pollMs = 20;
 		float                 forwardNudge = 0.0f;         // units the camera moves toward her aim point
-		int                   rotationConvention = -1;     // -1 = work it out at the first selfie
+		int                   rotationConvention = 0;      // free-camera angle layout; -1 = work it out at the first selfie
 		bool                  debug = false;
 
 		static Config& Get();
