@@ -11,7 +11,7 @@ namespace Mal0SC::LogWatcher
 		//   selfie: her pose 06_cozy has settled after 1.12 s (head still for 0.30 s): the picture, from
 		//   (8512, 1808, 254), 149 units from its aim point, lens fov 30 (39 deg across), level; ...
 		const std::regex kSettled{
-			R"(her pose (.+?) has settled after .*?the picture, from \((-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)\), ([0-9.]+) units from its aim point, lens fov ([0-9.]+)(?: \(([0-9.]+) deg across\))?)",
+			R"(her pose (.+?) has settled after .*?the picture, from \((-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)\), ([0-9.]+) units from its aim point, lens fov ([0-9.]+)(?: \(([0-9.]+) deg across\))?(?:, (?:level|tilted ([+-]?[0-9.]+) deg))?)",
 			std::regex::optimize
 		};
 
@@ -20,6 +20,7 @@ namespace Mal0SC::LogWatcher
 
 		std::string g_lastShotPose;
 		bool        g_lastShotCloseUp = false;
+		std::string g_lastShotIdea;
 
 		void HandleLine(const std::string& a_line)
 		{
@@ -28,6 +29,7 @@ namespace Mal0SC::LogWatcher
 				if (std::regex_search(a_line, m, kShot)) {
 					g_lastShotPose = m[1].str();
 					g_lastShotCloseUp = m[3].matched;
+					g_lastShotIdea = m[2].str();
 				}
 				return;
 			}
@@ -50,9 +52,13 @@ namespace Mal0SC::LogWatcher
 			shot.aimDistance = std::stof(m[5].str());
 			shot.fov = std::stof(m[6].str());
 			shot.acrossDegrees = m[7].matched ? std::stof(m[7].str()) : 0.0f;
-			shot.closeUp = g_lastShotCloseUp && shot.pose.starts_with(g_lastShotPose) && !g_lastShotPose.empty();
-			logger::info("Mal0 settled into {}: camera ({:.0f}, {:.0f}, {:.0f}), {:.0f} units from its aim, fov {:.0f} ({:.0f} deg across){}",
-				shot.pose, shot.camera.x, shot.camera.y, shot.camera.z, shot.aimDistance, shot.fov, shot.acrossDegrees, shot.closeUp ? ", a close-up" : "");
+			const bool sameShot = !g_lastShotPose.empty() && shot.pose.starts_with(g_lastShotPose);
+			shot.closeUp = sameShot && g_lastShotCloseUp;
+			shot.idea = sameShot ? g_lastShotIdea : std::string{};
+			shot.tiltDegrees = m[8].matched ? std::stof(m[8].str()) : 0.0f;
+			logger::info("Mal0 settled into {}: camera ({:.0f}, {:.0f}, {:.0f}), {:.0f} units from its aim, fov {:.0f} ({:.0f} deg across){}, {}, idea {}",
+				shot.pose, shot.camera.x, shot.camera.y, shot.camera.z, shot.aimDistance, shot.fov, shot.acrossDegrees, shot.closeUp ? ", a close-up" : "",
+				shot.tiltDegrees != 0.0f ? std::format("tilted {:+.0f} deg", shot.tiltDegrees) : "level"s, shot.idea.empty() ? "?"s : shot.idea);
 			Selfie::Queue(std::move(shot));
 		}
 

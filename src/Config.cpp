@@ -73,6 +73,10 @@ namespace Mal0SC
 					logFile = value;
 				} else if (key == "soutputfolder") {
 					outputDir = value;
+				} else if (key == "bloadingscreens") {
+					loadingScreens = ToBool(value);
+				} else if (key == "itiltdirection") {
+					tiltDirection = std::stoi(value) < 0 ? -1.0f : 1.0f;
 				} else if (key == "isettleframes") {
 					settleFrames = std::clamp(std::stoi(value), 1, 120);
 				} else if (key == "bhidehud") {
@@ -99,11 +103,38 @@ namespace Mal0SC
 		if (logFile.empty()) {
 			logFile = myGames / "SKSE" / "Mal0.log";
 		}
-		if (outputDir.empty()) {
-			outputDir = myGames / "Screenshots" / "Mal0";
-		}
 
-		logger::info("settings: enabled {}, skip on 1.6.1170 {}, Mal0 log {}, pictures to {}, settle {} frames, hide HUD {}, hide props {}, notify {}, poll {} ms, nudge {}, rotation convention {}, debug {}",
-			enabled, skipOnSupportedGame, logFile.string(), outputDir.string(), settleFrames, hideHud, hideProps, notify, pollMs, forwardNudge, rotationConvention, debug);
+		logger::info("settings: enabled {}, skip on 1.6.1170 {}, Mal0 log {}, pictures to {}, loading screens {}, tilt direction {}, settle {} frames, hide HUD {}, hide props {}, notify {}, poll {} ms, nudge {}, rotation convention {}, debug {}",
+			enabled, skipOnSupportedGame, logFile.string(), outputDir.empty() ? "the game folder (her way)"s : outputDir.string(), loadingScreens, tiltDirection, settleFrames, hideHud, hideProps, notify, pollMs, forwardNudge, rotationConvention, debug);
+	}
+
+	Config::Mal0Settings Config::ReadMal0Settings()
+	{
+		Mal0Settings  s;
+		std::ifstream file{ "Data/SKSE/Plugins/Mal0Menu.ini" };
+		std::string   line;
+		bool          inSelfie = false;
+		while (file && std::getline(file, line)) {
+			const auto trimmed = Trim(line);
+			if (trimmed.empty() || trimmed[0] == ';') {
+				continue;
+			}
+			if (trimmed[0] == '[') {
+				inSelfie = Lower(trimmed) == "[selfie]";
+				continue;
+			}
+			const auto eq = trimmed.find('=');
+			if (!inSelfie || eq == std::string::npos) {
+				continue;
+			}
+			const auto key = Lower(Trim(std::string_view(trimmed).substr(0, eq)));
+			const auto value = Trim(std::string_view(trimmed).substr(eq + 1));
+			if (key == "bsavepictures") {
+				s.savePictures = ToBool(value);
+			} else if (key == "btoast") {
+				s.toast = ToBool(value);
+			}
+		}
+		return s;
 	}
 }

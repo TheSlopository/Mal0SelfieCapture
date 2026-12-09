@@ -11,6 +11,8 @@ namespace Mal0SC::Selfie
 		float        fov = 30.0f;         // the lens, as the console's fov number
 		float        acrossDegrees = 0.0f;  // the width of her picture, in degrees
 		bool         closeUp = false;       // a close-up (her table's "close" line)
+		float        tiltDegrees = 0.0f;    // her Dutch angle ("tilted +7 deg"), 0 = level
+		std::string  idea;                  // her idea of the pose ("cute", "shy", ...)
 	};
 
 	// Any thread: a picture is due now. Runs on the game's main thread.

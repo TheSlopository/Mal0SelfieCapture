@@ -28,6 +28,7 @@ set(sources
 	src/Capture.cpp
 	src/Config.cpp
 	src/LogWatcher.cpp
+	src/Output.cpp
 	src/Selfie.cpp
 	src/main.cpp
 )

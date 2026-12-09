@@ -2,6 +2,7 @@
 
 #include "Capture.h"
 #include "Config.h"
+#include "Output.h"
 
 namespace Mal0SC::Selfie
 {
@@ -31,7 +32,6 @@ namespace Mal0SC::Selfie
 			Shot         shot;
 			RE::NiPoint3 aim;
 			RE::NiPoint3 dir;
-			std::filesystem::path file;
 			float        savedFov = 0.0f;
 			float        fovSetting = 30.0f;  // the game's FOV number, corrected toward her picture's width
 			bool         fovLogged = false;
@@ -292,21 +292,6 @@ namespace Mal0SC::Selfie
 			}
 		}
 
-		std::filesystem::path PictureFile(const std::string& a_pose)
-		{
-			std::time_t now = std::time(nullptr);
-			std::tm     local{};
-			localtime_s(&local, &now);
-			char stamp[32]{};
-			std::strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &local);
-
-			std::string pose;
-			for (char c : a_pose) {
-				pose += std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' ? c : '_';
-			}
-			return Config::Get().outputDir / std::format("Mal0_{}_{}.png", stamp, pose);
-		}
-
 		void Finish(bool a_ok, std::string_view a_why)
 		{
 			const auto camera = RE::PlayerCamera::GetSingleton();
@@ -328,10 +313,7 @@ namespace Mal0SC::Selfie
 			}
 
 			if (a_ok) {
-				logger::info("selfie {} saved: {} ({} frames)", g_state.shot.pose, g_state.file.string(), g_state.ticks);
-				if (Config::Get().notify) {
-					RE::SendHUDMessage::ShowHUDMessage("Mal0's selfie saved");
-				}
+				logger::info("selfie {}: picture taken ({} frames), camera back", g_state.shot.pose, g_state.ticks);
 			} else {
 				logger::warn("selfie {}: no picture - {} ({} frames)", g_state.shot.pose, a_why, g_state.ticks);
 			}
@@ -398,7 +380,7 @@ namespace Mal0SC::Selfie
 					{
 						logger::info("lens at the picture: fov {:.1f}, {:.1f} deg across (hers {:.0f})", s.fovSetting, MeasureAcross(), s.shot.acrossDegrees);
 					}
-					Capture::Request(s.file);
+					Capture::Request();
 					s.phase = Phase::kWait;
 					s.phaseTicks = 0;
 				}
@@ -408,10 +390,11 @@ namespace Mal0SC::Selfie
 					Place(free, g_convention);
 					const auto r = Capture::Poll();
 					if (r == Capture::Result::kOk) {
+						Output::Write(Capture::TakeImage(), Output::Meta{ s.shot.pose, s.shot.idea, s.shot.tiltDegrees });
 						return Finish(true, {});
 					}
 					if (r == Capture::Result::kFailed) {
-						return Finish(false, "the picture could not be written (see above)");
+						return Finish(false, "the picture could not be copied (see above)");
 					}
 					if (s.phaseTicks > kCaptureTimeoutTicks) {
 						return Finish(false, "the picture did not come back in time");
@@ -454,7 +437,6 @@ namespace Mal0SC::Selfie
 			s.shot = std::move(a_shot);
 			s.aim = SolveAim(s.shot, mal0);
 			s.dir = Normalized(s.aim - s.shot.camera);
-			s.file = PictureFile(s.shot.pose);
 			s.savedFov = camera->GetRuntimeData2().worldFOV;
 			s.fovSetting = s.shot.fov;
 

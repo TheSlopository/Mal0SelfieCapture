@@ -10,10 +10,14 @@
 #include <objbase.h>
 #include <wincodec.h>
 
-#include <ScreenGrab.h>
+#include <DirectXPackedVector.h>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <cstring>
+#include <fstream>
 #include <mutex>
 #include <system_error>
 
@@ -28,25 +32,97 @@ namespace Capture
 		PresentFn     g_originalPresent = nullptr;
 		FrameCallback g_onFrame = nullptr;
 
-		std::mutex            g_lock;
-		std::filesystem::path g_file;
-		bool                  g_wanted = false;
-		std::atomic<Result>   g_result{ Result::kNone };
+		std::mutex          g_lock;
+		bool                g_wanted = false;
+		Image               g_image;
+		std::atomic<Result> g_result{ Result::kNone };
 
 		template <class T>
-		void SafeRelease(T*& a_ptr)
+		struct Ref
 		{
-			if (a_ptr) {
-				a_ptr->Release();
-				a_ptr = nullptr;
+			T* p = nullptr;
+			~Ref()
+			{
+				if (p) {
+					p->Release();
+				}
+			}
+			T** operator&() { return &p; }
+			T*  operator->() const { return p; }
+			explicit operator bool() const { return p != nullptr; }
+		};
+
+		// COM for WIC on whatever thread calls in (the game's threads usually have it already).
+		struct ComScope
+		{
+			HRESULT hr;
+			ComScope() :
+				hr(CoInitializeEx(nullptr, COINIT_MULTITHREADED))
+			{}
+			~ComScope()
+			{
+				if (hr == S_OK || hr == S_FALSE) {
+					CoUninitialize();
+				}
+			}
+		};
+
+		// One row of the back buffer into B, G, R, 255.
+		bool ConvertRow(DXGI_FORMAT a_format, const std::uint8_t* a_src, std::uint8_t* a_dst, std::uint32_t a_width)
+		{
+			switch (a_format) {
+			case DXGI_FORMAT_R8G8B8A8_UNORM:
+			case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+			case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+				for (std::uint32_t x = 0; x < a_width; ++x) {
+					a_dst[x * 4 + 0] = a_src[x * 4 + 2];
+					a_dst[x * 4 + 1] = a_src[x * 4 + 1];
+					a_dst[x * 4 + 2] = a_src[x * 4 + 0];
+					a_dst[x * 4 + 3] = 255;
+				}
+				return true;
+			case DXGI_FORMAT_B8G8R8A8_UNORM:
+			case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+			case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+			case DXGI_FORMAT_B8G8R8X8_UNORM:
+			case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+				for (std::uint32_t x = 0; x < a_width; ++x) {
+					std::memcpy(a_dst + x * 4, a_src + x * 4, 3);
+					a_dst[x * 4 + 3] = 255;
+				}
+				return true;
+			case DXGI_FORMAT_R10G10B10A2_UNORM:
+			case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+				for (std::uint32_t x = 0; x < a_width; ++x) {
+					std::uint32_t v;
+					std::memcpy(&v, a_src + x * 4, 4);
+					a_dst[x * 4 + 0] = static_cast<std::uint8_t>(((v >> 20) & 0x3FF) >> 2);
+					a_dst[x * 4 + 1] = static_cast<std::uint8_t>(((v >> 10) & 0x3FF) >> 2);
+					a_dst[x * 4 + 2] = static_cast<std::uint8_t>((v & 0x3FF) >> 2);
+					a_dst[x * 4 + 3] = 255;
+				}
+				return true;
+			case DXGI_FORMAT_R16G16B16A16_FLOAT:
+				for (std::uint32_t x = 0; x < a_width; ++x) {
+					std::uint16_t h[4];
+					std::memcpy(h, a_src + x * 8, 8);
+					for (int c = 0; c < 3; ++c) {
+						const float f = std::clamp(DirectX::PackedVector::XMConvertHalfToFloat(h[c]), 0.0f, 1.0f);
+						a_dst[x * 4 + (2 - c)] = static_cast<std::uint8_t>(f * 255.0f + 0.5f);
+					}
+					a_dst[x * 4 + 3] = 255;
+				}
+				return true;
+			default:
+				return false;
 			}
 		}
 
-		bool Grab(IDXGISwapChain* a_swapChain, const std::filesystem::path& a_file)
+		bool Grab(IDXGISwapChain* a_swapChain, Image& a_out)
 		{
-			ID3D11Texture2D*     backBuffer = nullptr;
-			ID3D11Device*        device = nullptr;
-			ID3D11DeviceContext* context = nullptr;
+			Ref<ID3D11Texture2D>     backBuffer;
+			Ref<ID3D11Device>        device;
+			Ref<ID3D11DeviceContext> context;
 
 			HRESULT hr = a_swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backBuffer));
 			if (FAILED(hr) || !backBuffer) {
@@ -54,65 +130,112 @@ namespace Capture
 				return false;
 			}
 			backBuffer->GetDevice(&device);
-			if (device) {
-				device->GetImmediateContext(&context);
+			if (!device) {
+				spdlog::error("capture: no device");
+				return false;
+			}
+			device->GetImmediateContext(&context);
+
+			D3D11_TEXTURE2D_DESC desc{};
+			backBuffer->GetDesc(&desc);
+
+			ID3D11Texture2D*     source = backBuffer.p;
+			Ref<ID3D11Texture2D> resolved;
+			if (desc.SampleDesc.Count > 1) {
+				D3D11_TEXTURE2D_DESC rd = desc;
+				rd.SampleDesc = { 1, 0 };
+				rd.Usage = D3D11_USAGE_DEFAULT;
+				rd.BindFlags = 0;
+				rd.CPUAccessFlags = 0;
+				rd.MiscFlags = 0;
+				if (FAILED(device->CreateTexture2D(&rd, nullptr, &resolved))) {
+					spdlog::error("capture: could not resolve the multisampled back buffer");
+					return false;
+				}
+				context->ResolveSubresource(resolved.p, 0, backBuffer.p, 0, desc.Format);
+				source = resolved.p;
 			}
 
-			bool ok = false;
-			if (context) {
-				D3D11_TEXTURE2D_DESC desc{};
-				backBuffer->GetDesc(&desc);
+			D3D11_TEXTURE2D_DESC sd = desc;
+			sd.SampleDesc = { 1, 0 };
+			sd.Usage = D3D11_USAGE_STAGING;
+			sd.BindFlags = 0;
+			sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			sd.MiscFlags = 0;
+			sd.MipLevels = 1;
+			sd.ArraySize = 1;
+			Ref<ID3D11Texture2D> staging;
+			hr = device->CreateTexture2D(&sd, nullptr, &staging);
+			if (FAILED(hr)) {
+				spdlog::error("capture: no staging texture ({:08X}, format {})", static_cast<std::uint32_t>(hr), static_cast<int>(desc.Format));
+				return false;
+			}
+			context->CopyResource(staging.p, source);
 
-				// WIC needs COM on this thread; the game's thread usually has it already.
-				const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-
-				std::error_code ec;
-				std::filesystem::create_directories(a_file.parent_path(), ec);
-
-				// 24-bit BGR: the back buffer's alpha is not meant to be seen (it would make the PNG see-through).
-				hr = DirectX::SaveWICTextureToFile(context, backBuffer, GUID_ContainerFormatPng, a_file.c_str(), &GUID_WICPixelFormat24bppBGR);
-				if (SUCCEEDED(hr)) {
-					spdlog::info("capture: {} x {} (format {}) written to {}", desc.Width, desc.Height, static_cast<int>(desc.Format), a_file.string());
-					ok = true;
-				} else {
-					spdlog::error("capture: the picture could not be written to {} ({:08X}, back buffer {} x {}, format {})",
-						a_file.string(), static_cast<std::uint32_t>(hr), desc.Width, desc.Height, static_cast<int>(desc.Format));
-				}
-
-				if (co == S_OK || co == S_FALSE) {
-					CoUninitialize();
-				}
-			} else {
-				spdlog::error("capture: no device context");
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			hr = context->Map(staging.p, 0, D3D11_MAP_READ, 0, &mapped);
+			if (FAILED(hr)) {
+				spdlog::error("capture: the picture could not be read back ({:08X})", static_cast<std::uint32_t>(hr));
+				return false;
 			}
 
-			SafeRelease(context);
-			SafeRelease(device);
-			SafeRelease(backBuffer);
-			return ok;
+			a_out.width = desc.Width;
+			a_out.height = desc.Height;
+			a_out.bgra.assign(static_cast<std::size_t>(desc.Width) * desc.Height * 4, 0);
+			bool ok = true;
+			for (std::uint32_t y = 0; y < desc.Height && ok; ++y) {
+				ok = ConvertRow(desc.Format, static_cast<const std::uint8_t*>(mapped.pData) + static_cast<std::size_t>(y) * mapped.RowPitch,
+					a_out.bgra.data() + static_cast<std::size_t>(y) * desc.Width * 4, desc.Width);
+			}
+			context->Unmap(staging.p, 0);
+
+			if (!ok) {
+				spdlog::error("capture: back buffer format {} is not one this plugin reads", static_cast<int>(desc.Format));
+				a_out = {};
+				return false;
+			}
+			spdlog::info("capture: {} x {} (format {}) copied", desc.Width, desc.Height, static_cast<int>(desc.Format));
+			return true;
 		}
 
 		HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* a_swapChain, UINT a_syncInterval, UINT a_flags)
 		{
 			if (!(a_flags & DXGI_PRESENT_TEST)) {
-				std::filesystem::path file;
-				bool                  wanted = false;
+				bool wanted = false;
 				{
 					std::scoped_lock lock(g_lock);
-					if (g_wanted) {
-						wanted = true;
-						g_wanted = false;
-						file = g_file;
-					}
+					wanted = std::exchange(g_wanted, false);
 				}
 				if (wanted) {
-					g_result = Grab(a_swapChain, file) ? Result::kOk : Result::kFailed;
+					Image image;
+					const bool ok = Grab(a_swapChain, image);
+					{
+						std::scoped_lock lock(g_lock);
+						g_image = std::move(image);
+					}
+					g_result = ok ? Result::kOk : Result::kFailed;
 				}
 				if (g_onFrame) {
 					g_onFrame();
 				}
 			}
 			return g_originalPresent(a_swapChain, a_syncInterval, a_flags);
+		}
+
+		Ref<IWICImagingFactory> Factory()
+		{
+			Ref<IWICImagingFactory> factory;
+			const HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory.p));
+			if (FAILED(hr)) {
+				spdlog::error("WIC is not available ({:08X})", static_cast<std::uint32_t>(hr));
+			}
+			return factory;
+		}
+
+		void MakeFolder(const std::filesystem::path& a_file)
+		{
+			std::error_code ec;
+			std::filesystem::create_directories(a_file.parent_path(), ec);
 		}
 	}
 
@@ -142,11 +265,11 @@ namespace Capture
 		return true;
 	}
 
-	void Request(const std::filesystem::path& a_file)
+	void Request()
 	{
 		std::scoped_lock lock(g_lock);
-		g_file = a_file;
 		g_wanted = true;
+		g_image = {};
 		g_result = Result::kPending;
 	}
 
@@ -157,5 +280,190 @@ namespace Capture
 			g_result = Result::kNone;
 		}
 		return r;
+	}
+
+	Image TakeImage()
+	{
+		std::scoped_lock lock(g_lock);
+		return std::move(g_image);
+	}
+
+	Image Tilt(const Image& a_image, float a_degrees)
+	{
+		if (a_image.empty() || std::abs(a_degrees) < 0.05f) {
+			return a_image;
+		}
+		const float w = static_cast<float>(a_image.width);
+		const float h = static_cast<float>(a_image.height);
+		const float t = a_degrees * 0.01745329f;
+		const float c = std::cos(t);
+		const float s = std::sin(t);
+		// zoom so the turned frame still covers the whole picture (no empty corners)
+		const float zoom = std::abs(c) + std::max(w / h, h / w) * std::abs(s);
+
+		Image out;
+		out.width = a_image.width;
+		out.height = a_image.height;
+		out.bgra.assign(a_image.bgra.size(), 255);
+
+		const float cx = (w - 1) * 0.5f;
+		const float cy = (h - 1) * 0.5f;
+		const auto  at = [&](int x, int y, int ch) {
+            x = std::clamp(x, 0, static_cast<int>(a_image.width) - 1);
+            y = std::clamp(y, 0, static_cast<int>(a_image.height) - 1);
+            return static_cast<float>(a_image.bgra[(static_cast<std::size_t>(y) * a_image.width + x) * 4 + ch]);
+		};
+		for (std::uint32_t y = 0; y < out.height; ++y) {
+			for (std::uint32_t x = 0; x < out.width; ++x) {
+				// output pixel -> source pixel: undo the turn (screen y points down)
+				const float dx = (static_cast<float>(x) - cx) / zoom;
+				const float dy = (static_cast<float>(y) - cy) / zoom;
+				const float sx = cx + dx * c + dy * s;
+				const float sy = cy - dx * s + dy * c;
+				const int   x0 = static_cast<int>(std::floor(sx));
+				const int   y0 = static_cast<int>(std::floor(sy));
+				const float fx = sx - x0;
+				const float fy = sy - y0;
+				auto*       dst = &out.bgra[(static_cast<std::size_t>(y) * out.width + x) * 4];
+				for (int ch = 0; ch < 3; ++ch) {
+					const float top = at(x0, y0, ch) * (1 - fx) + at(x0 + 1, y0, ch) * fx;
+					const float bottom = at(x0, y0 + 1, ch) * (1 - fx) + at(x0 + 1, y0 + 1, ch) * fx;
+					dst[ch] = static_cast<std::uint8_t>(std::clamp(top * (1 - fy) + bottom * fy + 0.5f, 0.0f, 255.0f));
+				}
+			}
+		}
+		return out;
+	}
+
+	Image Resize(const Image& a_image, std::uint32_t a_width, std::uint32_t a_height)
+	{
+		Image out;
+		if (a_image.empty()) {
+			return out;
+		}
+		ComScope com;
+		auto     factory = Factory();
+		if (!factory) {
+			return out;
+		}
+		Ref<IWICBitmap>       bitmap;
+		Ref<IWICBitmapScaler> scaler;
+		if (FAILED(factory->CreateBitmapFromMemory(a_image.width, a_image.height, GUID_WICPixelFormat32bppBGRA, a_image.width * 4,
+				static_cast<UINT>(a_image.bgra.size()), const_cast<BYTE*>(a_image.bgra.data()), &bitmap)) ||
+			FAILED(factory->CreateBitmapScaler(&scaler)) ||
+			FAILED(scaler->Initialize(bitmap.p, a_width, a_height, WICBitmapInterpolationModeFant))) {
+			spdlog::error("resize to {} x {} failed", a_width, a_height);
+			return out;
+		}
+		out.width = a_width;
+		out.height = a_height;
+		out.bgra.resize(static_cast<std::size_t>(a_width) * a_height * 4);
+		if (FAILED(scaler->CopyPixels(nullptr, a_width * 4, static_cast<UINT>(out.bgra.size()), out.bgra.data()))) {
+			spdlog::error("resize to {} x {} failed (copy)", a_width, a_height);
+			return {};
+		}
+		return out;
+	}
+
+	bool SavePng(const Image& a_image, const std::filesystem::path& a_file)
+	{
+		if (a_image.empty()) {
+			return false;
+		}
+		ComScope com;
+		auto     factory = Factory();
+		if (!factory) {
+			return false;
+		}
+		MakeFolder(a_file);
+
+		Ref<IWICStream>            stream;
+		Ref<IWICBitmapEncoder>     encoder;
+		Ref<IWICBitmapFrameEncode> frame;
+		HRESULT                    hr = factory->CreateStream(&stream);
+		if (SUCCEEDED(hr)) {
+			hr = stream->InitializeFromFilename(a_file.c_str(), GENERIC_WRITE);
+		}
+		if (SUCCEEDED(hr)) {
+			hr = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder);
+		}
+		if (SUCCEEDED(hr)) {
+			hr = encoder->Initialize(stream.p, WICBitmapEncoderNoCache);
+		}
+		if (SUCCEEDED(hr)) {
+			hr = encoder->CreateNewFrame(&frame, nullptr);
+		}
+		if (SUCCEEDED(hr)) {
+			hr = frame->Initialize(nullptr);
+		}
+		if (SUCCEEDED(hr)) {
+			hr = frame->SetSize(a_image.width, a_image.height);
+		}
+		// 24-bit: drop the alpha (the frame is opaque)
+		WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+		if (SUCCEEDED(hr)) {
+			hr = frame->SetPixelFormat(&format);
+		}
+		if (SUCCEEDED(hr)) {
+			if (format == GUID_WICPixelFormat24bppBGR) {
+				std::vector<std::uint8_t> rgb(static_cast<std::size_t>(a_image.width) * a_image.height * 3);
+				for (std::size_t i = 0, n = static_cast<std::size_t>(a_image.width) * a_image.height; i < n; ++i) {
+					std::memcpy(&rgb[i * 3], &a_image.bgra[i * 4], 3);
+				}
+				hr = frame->WritePixels(a_image.height, a_image.width * 3, static_cast<UINT>(rgb.size()), rgb.data());
+			} else {
+				hr = E_FAIL;
+			}
+		}
+		if (SUCCEEDED(hr)) {
+			hr = frame->Commit();
+		}
+		if (SUCCEEDED(hr)) {
+			hr = encoder->Commit();
+		}
+		if (FAILED(hr)) {
+			spdlog::error("{} could not be written ({:08X})", a_file.string(), static_cast<std::uint32_t>(hr));
+			return false;
+		}
+		return true;
+	}
+
+	bool SaveDds(const Image& a_image, const std::filesystem::path& a_file)
+	{
+		if (a_image.empty()) {
+			return false;
+		}
+		MakeFolder(a_file);
+
+		// The same header Mal0 writes: DDSD_CAPS | HEIGHT | WIDTH | PITCH | PIXELFORMAT, 32-bit
+		// RGB + alpha (B, G, R, A in memory), one level.
+		std::uint32_t header[32]{};
+		header[0] = 0x20534444;  // "DDS "
+		header[1] = 124;
+		header[2] = 0x100F;
+		header[3] = a_image.height;
+		header[4] = a_image.width;
+		header[5] = a_image.width * 4;
+		header[19] = 32;          // pixel format size
+		header[20] = 0x41;        // DDPF_RGB | DDPF_ALPHAPIXELS
+		header[22] = 32;          // bits
+		header[23] = 0x00FF0000;  // R
+		header[24] = 0x0000FF00;  // G
+		header[25] = 0x000000FF;  // B
+		header[26] = 0xFF000000;  // A
+		header[27] = 0x1000;      // DDSCAPS_TEXTURE
+
+		std::ofstream out(a_file, std::ios::binary | std::ios::trunc);
+		if (!out) {
+			spdlog::error("{} could not be opened for writing", a_file.string());
+			return false;
+		}
+		out.write(reinterpret_cast<const char*>(header), sizeof(header));
+		out.write(reinterpret_cast<const char*>(a_image.bgra.data()), static_cast<std::streamsize>(a_image.bgra.size()));
+		if (!out) {
+			spdlog::error("{} could not be written", a_file.string());
+			return false;
+		}
+		return true;
 	}
 }
