@@ -2,8 +2,11 @@
 
 An SKSE plugin that lets Mal0 from
 [UBE Mal0 Follower](https://www.nexusmods.com/skyrimspecialedition/mods/199596) take real selfies
-on Skyrim SE 1.5.97. Her own picture code only works on 1.6.1170. On other versions she plays the
-whole selfie scene, but no picture is saved.
+on game versions her own picture code doesn't support. Her picture code only works on 1.6.1170;
+on other versions she plays the whole selfie scene, but no picture is saved.
+
+It should work on any SE or AE version that SKSE and Address Library support, but so far it has
+only been tested on 1.5.97.
 
 It doesn't change any of Mal0's files. When her selfie pose settles, the plugin briefly moves the
 game camera to where her camera is, takes the picture, and puts everything back. The files go where
@@ -21,7 +24,7 @@ does nothing.
 
 ## Requirements
 
-- Skyrim SE 1.5.97
+- Skyrim SE or AE (tested on 1.5.97)
 - SKSE64
 - Address Library for SKSE Plugins
 - UBE Mal0 Follower 4.20.x (the plugin reads her log, `SKSE\Mal0.log`)
