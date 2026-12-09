@@ -15,6 +15,9 @@ namespace Mal0SC::LogWatcher
 			std::regex::optimize
 		};
 
+		// Same line, further on: "the lens turned 1.7 deg off the pose's aim to keep her head in the picture"
+		const std::regex kLensTurn{ R"(the lens turned ([0-9.]+) deg off the pose's aim)", std::regex::optimize };
+
 		// Earlier, when she picks it: "selfie: her shot: 07_butt (butt), a close-up, lens fov 50 ..."
 		const std::regex kShot{ R"(her shot: (\S+) \(([^)]*)\)(, a close-up)?)", std::regex::optimize };
 
@@ -56,9 +59,12 @@ namespace Mal0SC::LogWatcher
 			shot.closeUp = sameShot && g_lastShotCloseUp;
 			shot.idea = sameShot ? g_lastShotIdea : std::string{};
 			shot.tiltDegrees = m[8].matched ? std::stof(m[8].str()) : 0.0f;
-			logger::info("Mal0 settled into {}: camera ({:.0f}, {:.0f}, {:.0f}), {:.0f} units from its aim, fov {:.0f} ({:.0f} deg across){}, {}, idea {}",
+			if (std::smatch turn; std::regex_search(a_line, turn, kLensTurn)) {
+				shot.lensTurn = std::stof(turn[1].str());
+			}
+			logger::info("Mal0 settled into {}: camera ({:.0f}, {:.0f}, {:.0f}), {:.0f} units from its aim, fov {:.0f} ({:.0f} deg across){}, {}, idea {}, lens turned {:.1f} deg toward her head",
 				shot.pose, shot.camera.x, shot.camera.y, shot.camera.z, shot.aimDistance, shot.fov, shot.acrossDegrees, shot.closeUp ? ", a close-up" : "",
-				shot.tiltDegrees != 0.0f ? std::format("tilted {:+.0f} deg", shot.tiltDegrees) : "level"s, shot.idea.empty() ? "?"s : shot.idea);
+				shot.tiltDegrees != 0.0f ? std::format("tilted {:+.0f} deg", shot.tiltDegrees) : "level"s, shot.idea.empty() ? "?"s : shot.idea, shot.lensTurn);
 			Selfie::Queue(std::move(shot));
 		}
 

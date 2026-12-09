@@ -272,19 +272,40 @@ namespace Mal0SC::Selfie
 			return (std::atan(f.fRight) - std::atan(f.fLeft)) * 57.29578f;
 		}
 
+		// The width the camera needs. A tilted picture is turned and cropped afterwards (the game's
+		// camera does not roll), and the crop takes away a part of it, so for those the camera takes
+		// in that much more: after the crop the picture is as wide as hers, with nothing lost.
+		float TargetAcross()
+		{
+			const auto& s = g_state;
+			const float across = s.shot.acrossDegrees;
+			const auto  camera = RE::Main::WorldRootCamera();
+			if (across <= 0.0f || std::abs(s.shot.tiltDegrees) < 0.05f || !camera) {
+				return across;
+			}
+			const auto& f = camera->GetRuntimeData2().viewFrustum;
+			const float wide = f.fRight - f.fLeft;
+			const float high = f.fTop - f.fBottom;
+			const float aspect = high > 0.0f ? wide / high : 16.0f / 9.0f;
+			const float t = std::abs(s.shot.tiltDegrees) * 0.01745329f;
+			const float zoom = std::cos(t) + std::max(aspect, 1.0f / aspect) * std::sin(t);  // as Capture::Tilt crops
+			return 2.0f * std::atan(zoom * std::tan(across * 0.5f * 0.01745329f)) * 57.29578f;
+		}
+
 		// Mal0's lens number is the console's fov; the log also gives the width her picture has.
 		// The game's own number does not map to that 1 : 1 on every screen, so it is nudged until
 		// the frame is as wide as hers.
 		void AdjustFov()
 		{
 			auto&       s = g_state;
-			const float target = s.shot.acrossDegrees;
+			const float target = TargetAcross();
 			const float actual = MeasureAcross();
 			if (target <= 0.0f || actual <= 1.0f) {
 				return;
 			}
 			if (!s.fovLogged) {
-				logger::info("lens: fov {:.1f} gives {:.1f} deg across, her picture has {:.0f}", s.fovSetting, actual, target);
+				logger::info("lens: fov {:.1f} gives {:.1f} deg across, her picture has {:.0f}{}", s.fovSetting, actual, s.shot.acrossDegrees,
+					target != s.shot.acrossDegrees ? std::format(" ({:.1f} before the tilt's crop)", target) : ""s);
 				s.fovLogged = true;
 			}
 			if (std::abs(actual - target) > 0.3f) {
@@ -378,7 +399,7 @@ namespace Mal0SC::Selfie
 						logger::info("before the picture: the view is {:.1f} deg off the aim", MeasureError());
 					}
 					{
-						logger::info("lens at the picture: fov {:.1f}, {:.1f} deg across (hers {:.0f})", s.fovSetting, MeasureAcross(), s.shot.acrossDegrees);
+						logger::info("lens at the picture: fov {:.1f}, {:.1f} deg across (wanted {:.1f}; hers {:.0f})", s.fovSetting, MeasureAcross(), TargetAcross(), s.shot.acrossDegrees);
 					}
 					Capture::Request();
 					s.phase = Phase::kWait;
@@ -437,6 +458,20 @@ namespace Mal0SC::Selfie
 			s.shot = std::move(a_shot);
 			s.aim = SolveAim(s.shot, mal0);
 			s.dir = Normalized(s.aim - s.shot.camera);
+			if (s.shot.lensTurn > 0.05f) {
+				// her own correction: turn toward her head by as much as she did
+				const auto feet = mal0->GetPosition();
+				const auto head = NodePosition(mal0, kHeadNode, feet + RE::NiPoint3{ 0.0f, 0.0f, 120.0f });
+				const auto toHead = Normalized(head - s.shot.camera);
+				const float apart = AngleDegrees(s.dir, toHead);
+				if (apart > 0.01f) {
+					const float dot = s.dir.x * toHead.x + s.dir.y * toHead.y + s.dir.z * toHead.z;
+					const auto  side = Normalized(toHead - s.dir * dot);
+					const float turn = std::min(s.shot.lensTurn, apart) * 0.01745329f;
+					s.dir = Normalized(s.dir * std::cos(turn) + side * std::sin(turn));
+					logger::info("aim turned {:.1f} deg toward her head, as she did (her head was {:.1f} deg off the aim)", turn * 57.29578f, apart);
+				}
+			}
 			s.savedFov = camera->GetRuntimeData2().worldFOV;
 			s.fovSetting = s.shot.fov;
 

@@ -12,6 +12,7 @@ namespace Mal0SC::Selfie
 		float        acrossDegrees = 0.0f;  // the width of her picture, in degrees
 		bool         closeUp = false;       // a close-up (her table's "close" line)
 		float        tiltDegrees = 0.0f;    // her Dutch angle ("tilted +7 deg"), 0 = level
+		float        lensTurn = 0.0f;       // "the lens turned N deg off the pose's aim to keep her head in the picture"
 		std::string  idea;                  // her idea of the pose ("cute", "shy", ...)
 	};
 
