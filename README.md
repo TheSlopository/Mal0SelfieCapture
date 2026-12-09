@@ -19,8 +19,8 @@ Then it writes the files her own picture code writes, where she writes them:
 | File | Where |
 |---|---|
 | the picture (PNG) | the game folder, under the game's screenshot name and next number |
-| thumbnail, 320 x 180 | `My Games\Skyrim Special Edition\Mal0	humbs\` |
-| loading-screen texture, 1280 x 720 uncompressed DDS | `Data	extures\Mal0\Selfies\` |
+| thumbnail, 320 x 180 | `My Games\Skyrim Special Edition\Mal0\thumbs\` |
+| loading-screen texture, 1280 x 720 uncompressed DDS | `Data\textures\Mal0\Selfies\` |
 | one line in her list | `My Games\Skyrim Special Edition\Mal0\selfies.json` |
 
 So her own loading-screen code (which does run on 1.5.97) shows them. Her Dutch-angle shots are
