@@ -22,6 +22,9 @@ Mal0 puts her own, so her loading screens and toast pick them up:
 Her own settings still apply (saving pictures, toast, loading screens). On 1.6.1170 the plugin
 does nothing.
 
+I currently have a workering renderer patch for 1.5.97 that restores the full function, 
+currently due to nexus rules I'm unsure if I can post it there but I'll probably just make it's repo public.
+
 ## Requirements
 
 - Skyrim SE or AE (tested on 1.5.97)
