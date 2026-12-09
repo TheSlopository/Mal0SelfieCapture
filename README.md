@@ -45,6 +45,8 @@ is a submodule pinned to v19.0.0.
 
 - Mal0 and all her assets belong to UBE Mal0 Follower's author; her model is by Scragboy.
 - [CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG) by alandtse and contributors.
+- [SKSE64](https://skse.silverlock.org/) by the SKSE team (ianpatt, behippo, purple pillow, Silverlock).
+- [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444) by meh321.
 - Written with Claude (Anthropic).
 
 GPL-3.0-or-later, since it links CommonLibSSE-NG.
