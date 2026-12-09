@@ -38,7 +38,7 @@ Install the archive with your mod manager. Settings are in `SKSE\Plugins\Mal0Sel
 
 ## Known limits
 
-- No photo finish: the pictures are plain game frames, without the look her own pictures have.
+- Pictures might look a bit different from the original mod, but it's hard to tell.
 - The camera visibly jumps to her for a moment while the picture is taken.
 - If her tilted shots lean the wrong way, set `iTiltDirection=-1` in the ini.
 
