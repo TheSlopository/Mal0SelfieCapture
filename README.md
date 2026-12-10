@@ -22,8 +22,8 @@ Mal0 puts her own, so her loading screens and toast pick them up:
 Her own settings still apply (saving pictures, toast, loading screens). On 1.6.1170 the plugin
 does nothing.
 
-I currently have a workering renderer patch for 1.5.97 that restores the full function with zero jank, 
-but due to nexus rules I'm unsure if I can post it there so for now it's avaiable on it's [public repo](https://github.com/TheSlopository/Mal0RendererPatch).
+I currently have a **working renderer patch for 1.5.97** that restores the full function with zero jank, 
+but due to nexus rules I'm unsure if I can post it there so for now **it's avaiable on it's [public repo](https://github.com/TheSlopository/Mal0RendererPatch)**.
 
 ## Requirements
 
