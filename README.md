@@ -12,6 +12,9 @@ It doesn't change any of Mal0's files. When her selfie pose settles, the plugin 
 game camera to where her camera is, takes the picture, and puts everything back. The files go where
 Mal0 puts her own, so her loading screens and toast pick them up:
 
+I currently have a **working renderer patch for 1.5.97** that restores the full function with zero jank, 
+but due to nexus rules I'm unsure if I can post it there so for now **it's avaiable on it's [public repo](https://github.com/TheSlopository/Mal0RendererPatch)**.
+
 | File | Where |
 |---|---|
 | the picture (PNG) | the game folder, named like your own screenshots |
@@ -22,8 +25,6 @@ Mal0 puts her own, so her loading screens and toast pick them up:
 Her own settings still apply (saving pictures, toast, loading screens). On 1.6.1170 the plugin
 does nothing.
 
-I currently have a **working renderer patch for 1.5.97** that restores the full function with zero jank, 
-but due to nexus rules I'm unsure if I can post it there so for now **it's avaiable on it's [public repo](https://github.com/TheSlopository/Mal0RendererPatch)**.
 
 ## Requirements
 
