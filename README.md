@@ -17,7 +17,7 @@ but due to nexus rules I'm unsure if I can post it there so for now **it's avaia
 
 | File | Where |
 |---|---|
-| the picture (PNG) | the game folder, named like your own screenshots |
+| Picture (PNG) | the game folder, named according to config |
 | thumbnail | `Documents\My Games\Skyrim Special Edition\Mal0\thumbs\` |
 | loading-screen texture | `Data\textures\Mal0\Selfies\` |
 | entry in her list | `Documents\My Games\Skyrim Special Edition\Mal0\selfies.json` |
