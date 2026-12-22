@@ -1,5 +1,7 @@
 #include "Capture.h"
 
+#include "Paths.h"
+
 #ifndef WIN32_LEAN_AND_MEAN
 #	define WIN32_LEAN_AND_MEAN
 #endif
@@ -422,7 +424,7 @@ namespace Capture
 			hr = encoder->Commit();
 		}
 		if (FAILED(hr)) {
-			spdlog::error("{} could not be written ({:08X})", a_file.string(), static_cast<std::uint32_t>(hr));
+			spdlog::error("{} could not be written ({:08X})", Paths::Utf8(a_file), static_cast<std::uint32_t>(hr));
 			return false;
 		}
 		return true;
@@ -455,13 +457,13 @@ namespace Capture
 
 		std::ofstream out(a_file, std::ios::binary | std::ios::trunc);
 		if (!out) {
-			spdlog::error("{} could not be opened for writing", a_file.string());
+			spdlog::error("{} could not be opened for writing", Paths::Utf8(a_file));
 			return false;
 		}
 		out.write(reinterpret_cast<const char*>(header), sizeof(header));
 		out.write(reinterpret_cast<const char*>(a_image.bgra.data()), static_cast<std::streamsize>(a_image.bgra.size()));
 		if (!out) {
-			spdlog::error("{} could not be written", a_file.string());
+			spdlog::error("{} could not be written", Paths::Utf8(a_file));
 			return false;
 		}
 		return true;

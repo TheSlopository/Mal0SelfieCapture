@@ -1,6 +1,7 @@
 #include "Output.h"
 
 #include "Config.h"
+#include "Paths.h"
 
 namespace Mal0SC::Output
 {
@@ -83,7 +84,8 @@ namespace Mal0SC::Output
 		struct ShotName
 		{
 			std::filesystem::path folder;  // where the picture goes
-			std::string           stem;    // file name without ".png", e.g. "ScreenShot164"
+			std::wstring          stem;    // file name without ".png", e.g. "ScreenShot164"
+			std::string           texture; // the loading-screen texture's name: the same, or "Mal0Selfie_164"
 		};
 
 		// The game's own screenshot name and its next free number, as Mal0 names hers; the game's
@@ -95,12 +97,12 @@ namespace Mal0SC::Output
 		{
 			std::filesystem::path base = "ScreenShot";
 			if (const auto s = GameSetting("sScreenShotBaseName:Display"); s && s->GetString() && *s->GetString()) {
-				base = s->GetString();
+				base = Paths::FromText(s->GetString());
 			}
 			ShotName result;
-			std::string prefix = base.filename().string();
+			std::wstring prefix = base.filename().wstring();
 			if (prefix.empty()) {
-				prefix = "ScreenShot";
+				prefix = L"ScreenShot";
 			}
 			if (!a_override.empty()) {
 				result.folder = a_override;
@@ -114,14 +116,18 @@ namespace Mal0SC::Output
 			std::int32_t index = indexSetting ? indexSetting->data.i : 0;
 			std::error_code ec;
 			for (int guard = 0; guard < 100000; ++guard, ++index) {
-				if (!std::filesystem::exists(result.folder / std::format("{}{}.png", prefix, index), ec)) {
+				if (!std::filesystem::exists(result.folder / std::format(L"{}{}.png", prefix, index), ec)) {
 					break;
 				}
 			}
 			if (indexSetting) {
 				indexSetting->data.i = index + 1;
 			}
-			result.stem = std::format("{}{}", prefix, index);
+			result.stem = std::format(L"{}{}", prefix, index);
+			// The game opens textures by a plain-ASCII path, so a name it cannot take is replaced, as Mal0
+			// does since 4.36.0.
+			const bool ascii = std::ranges::all_of(prefix, [](wchar_t c) { return c >= 0x20 && c < 0x7F; });
+			result.texture = ascii ? std::string(prefix.begin(), prefix.end()) + std::to_string(index) : std::format("Mal0Selfie_{}", index);
 			return result;
 		}
 
@@ -161,12 +167,12 @@ namespace Mal0SC::Output
 			out << content;
 			out.close();
 			if (!out) {
-				logger::error("{} could not be written", temp.string());
+				logger::error("{} could not be written", Paths::Utf8(temp));
 				return;
 			}
 			std::filesystem::rename(temp, a_file, ec);
 			if (ec) {
-				logger::error("{} could not be replaced: {}", a_file.string(), ec.message());
+				logger::error("{} could not be replaced: {}", Paths::Utf8(a_file), ec.message());
 			}
 		}
 
@@ -192,20 +198,21 @@ namespace Mal0SC::Output
 		const auto shot = NextScreenshotName(gameDir, config.outputDir);
 		const auto pictureDir = shot.folder;
 		const auto name = shot.stem;
+		const auto texture = shot.texture;
 		const auto date = GameDate();
 		const auto place = Place();
 
-		std::thread([image = std::move(a_image), meta = std::move(a_meta), mal0Dir, gameDir, pictureDir, name, date, place,
+		std::thread([image = std::move(a_image), meta = std::move(a_meta), mal0Dir, gameDir, pictureDir, name, texture, date, place,
 						toast = config.notify && her.toast, screens = config.loadingScreens]() mutable {
 			const auto started = std::chrono::steady_clock::now();
 			if (std::abs(meta.tiltDegrees) > 0.05f) {
 				image = Capture::Tilt(image, meta.tiltDegrees * Config::Get().tiltDirection);
 			}
 
-			auto picture = pictureDir / (name + ".png");
+			auto picture = pictureDir / (name + L".png");
 			if (!Capture::SavePng(image, picture)) {
-				picture = mal0Dir / (name + ".png");
-				logger::warn("the game folder could not be written: the picture went to {}", picture.string());
+				picture = mal0Dir / (name + L".png");
+				logger::warn("the game folder could not be written: the picture went to {}", Paths::Utf8(picture));
 				if (!Capture::SavePng(image, picture)) {
 					logger::error("the picture could not be written anywhere");
 					return;
@@ -213,10 +220,10 @@ namespace Mal0SC::Output
 			}
 
 			if (screens) {
-				const auto thumb = mal0Dir / "thumbs" / (name + ".png");
+				const auto thumb = mal0Dir / "thumbs" / (name + L".png");
 				Capture::SavePng(Capture::Resize(image, kThumbWidth, kThumbHeight), thumb);
 
-				const auto screenRel = std::string(kScreenFolder) + name + ".dds";
+				const auto screenRel = std::string(kScreenFolder) + texture + ".dds";
 				const auto screenFile = gameDir / "Data" / screenRel;
 				if (Capture::SaveDds(Capture::Resize(image, kScreenWidth, kScreenHeight), screenFile)) {
 					const auto now = std::time(nullptr);
@@ -224,14 +231,14 @@ namespace Mal0SC::Output
 					localtime_s(&t, &now);
 					const auto line = std::format(
 						R"(  {{"file": "{}", "screen": "{}", "thumb": "{}", "date": "{}", "place": "{}", "pose": "{}", "idea": "{}", "taken": "{:04}-{:02}-{:02} {:02}:{:02}:{:02}"}})",
-						JsonEscape(picture.string()), JsonEscape(screenRel), JsonEscape(thumb.string()), JsonEscape(date), JsonEscape(place),
+						JsonEscape(Paths::Utf8(picture)), JsonEscape(screenRel), JsonEscape(Paths::Utf8(thumb)), JsonEscape(date), JsonEscape(place),
 						JsonEscape(meta.pose), JsonEscape(meta.idea), t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
 					AppendJson(mal0Dir / "selfies.json", line);
 				}
 			}
 
 			const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
-			logger::info("selfie {} written: {}{} ({} ms; {}, {}{})", meta.pose, picture.string(), screens ? " + thumb, loading screen, selfies.json" : "",
+			logger::info("selfie {} written: {}{} ({} ms; {}, {}{})", meta.pose, Paths::Utf8(picture), screens ? " + thumb, loading screen, selfies.json" : "",
 				ms, date, place, std::abs(meta.tiltDegrees) > 0.05f ? std::format(", tilted {:+.0f} deg", meta.tiltDegrees) : "");
 			if (toast) {
 				Notify("Screenshot taken");

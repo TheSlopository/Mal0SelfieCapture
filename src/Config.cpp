@@ -1,5 +1,7 @@
 #include "Config.h"
 
+#include "Paths.h"
+
 namespace Mal0SC
 {
 	namespace
@@ -70,9 +72,9 @@ namespace Mal0SC
 				} else if (key == "bskiponsupportedgame") {
 					skipOnSupportedGame = ToBool(value);
 				} else if (key == "slogfile") {
-					logFile = value;
+					logFile = Paths::FromText(value);
 				} else if (key == "soutputfolder") {
-					outputDir = value;
+					outputDir = Paths::FromText(value);
 				} else if (key == "bloadingscreens") {
 					loadingScreens = ToBool(value);
 				} else if (key == "itiltdirection") {
@@ -105,7 +107,7 @@ namespace Mal0SC
 		}
 
 		logger::info("settings: enabled {}, skip on 1.6.1170 {}, Mal0 log {}, pictures to {}, loading screens {}, tilt direction {}, settle {} frames, hide HUD {}, hide props {}, notify {}, poll {} ms, nudge {}, rotation convention {}, debug {}",
-			enabled, skipOnSupportedGame, logFile.string(), outputDir.empty() ? "the game folder (her way)"s : outputDir.string(), loadingScreens, tiltDirection, settleFrames, hideHud, hideProps, notify, pollMs, forwardNudge, rotationConvention, debug);
+			enabled, skipOnSupportedGame, Paths::Utf8(logFile), outputDir.empty() ? "the game folder (her way)"s : Paths::Utf8(outputDir), loadingScreens, tiltDirection, settleFrames, hideHud, hideProps, notify, pollMs, forwardNudge, rotationConvention, debug);
 	}
 
 	Config::Mal0Settings Config::ReadMal0Settings()

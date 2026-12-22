@@ -1,13 +1,14 @@
 #include "LogWatcher.h"
 
 #include "Config.h"
+#include "Paths.h"
 #include "Selfie.h"
 
 namespace Mal0SC::LogWatcher
 {
 	namespace
 	{
-		// Mal0.dll 4.20.0 writes, the moment the picture is due:
+		// Mal0.dll (4.20.0 to 4.36.0) writes, the moment the picture is due:
 		//   selfie: her pose 06_cozy has settled after 1.12 s (head still for 0.30 s): the picture, from
 		//   (8512, 1808, 254), 149 units from its aim point, lens fov 30 (39 deg across), level; ...
 		const std::regex kSettled{
@@ -82,7 +83,7 @@ namespace Mal0SC::LogWatcher
 			std::string partial;
 			bool        reportedMissing = false;
 
-			logger::info("following {} from byte {}", path.string(), offset);
+			logger::info("following {} from byte {}", Paths::Utf8(path), offset);
 
 			for (;;) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(config.pollMs));
@@ -90,7 +91,7 @@ namespace Mal0SC::LogWatcher
 				const auto size = std::filesystem::file_size(path, ec);
 				if (ec) {
 					if (!reportedMissing) {
-						logger::warn("{} is not there (yet): waiting for it", path.string());
+						logger::warn("{} is not there (yet): waiting for it", Paths::Utf8(path));
 						reportedMissing = true;
 					}
 					offset = 0;

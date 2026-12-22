@@ -1,5 +1,6 @@
 #include "Capture.h"
 #include "Config.h"
+#include "Log.h"
 #include "LogWatcher.h"
 #include "Selfie.h"
 
@@ -41,7 +42,8 @@ namespace Mal0SC
 
 SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 {
-	SKSE::Init(a_skse);
+	SKSE::Init(a_skse, { .log = false });
+	Mal0SC::Log::Open();
 
 	logger::info("Mal0SelfieCapture {} ({}) on game {}", MAL0SC_VERSION, MAL0SC_BUILD, REL::Module::get().version().string());
 	Mal0SC::Config::Get().Load();

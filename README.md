@@ -31,7 +31,7 @@ does nothing.
 - Skyrim SE or AE (tested on 1.5.97)
 - SKSE64
 - Address Library for SKSE Plugins
-- UBE Mal0 Follower 4.20.x (the plugin reads her log, `SKSE\Mal0.log`)
+- UBE Mal0 Follower with Mal0.dll 4.20.0 to 4.36.0 (the plugin reads her log, `SKSE\Mal0.log`)
 
 ## Install
 
