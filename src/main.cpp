@@ -2,6 +2,7 @@
 #include "Config.h"
 #include "Log.h"
 #include "LogWatcher.h"
+#include "RendererPatch.h"
 #include "Selfie.h"
 
 namespace Mal0SC
@@ -20,6 +21,16 @@ namespace Mal0SC
 			if (config.skipOnSupportedGame && version == REL::Version(1, 6, 1170, 0)) {
 				logger::info("game {}: Mal0 takes her pictures herself on this version - nothing to do", version.string());
 				return;
+			}
+
+			// The patch did its work at SKSE's post-load, well before this.
+			if (REX::W32::GetModuleHandleW(RendererPatch::kModule)) {
+				const auto dir = logger::log_directory();
+				if (dir && RendererPatch::SaysRendererIsOn(*dir / RendererPatch::kLogName)) {
+					logger::info("off: Mal0RendererPatch has her own picture renderer running, so she takes the pictures herself");
+					return;
+				}
+				logger::info("Mal0RendererPatch is installed but did not switch her renderer on (see SKSE\\Mal0RendererPatch.log): this plugin takes the pictures");
 			}
 
 			const auto window = RE::BSGraphics::Renderer::GetCurrentRenderWindow();

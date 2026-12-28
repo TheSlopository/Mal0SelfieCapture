@@ -23,7 +23,8 @@ but due to nexus rules I'm unsure if I can post it there so for now **it's avaia
 | entry in her list | `Documents\My Games\Skyrim Special Edition\Mal0\selfies.json` |
 
 Her own settings still apply (saving pictures, toast, loading screens). On 1.6.1170 the plugin
-does nothing.
+does nothing. It also turns itself off when the renderer patch above is installed and working, so you
+can keep both.
 
 
 ## Requirements
