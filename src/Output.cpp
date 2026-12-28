@@ -93,7 +93,7 @@ namespace Mal0SC::Output
 		// sScreenShotBaseName may be a bare name ("ScreenShot", relative to the game folder) or a
 		// whole path ("E:\...\Skyrim Special Edition\ScreenShot"): only its last part names the
 		// file, the rest is the folder.
-		ShotName NextScreenshotName(const std::filesystem::path& a_gameDir, const std::filesystem::path& a_override)
+		ShotName NextScreenshotName(const std::filesystem::path& a_gameDir)
 		{
 			std::filesystem::path base = "ScreenShot";
 			if (const auto s = GameSetting("sScreenShotBaseName:Display"); s && s->GetString() && *s->GetString()) {
@@ -104,9 +104,7 @@ namespace Mal0SC::Output
 			if (prefix.empty()) {
 				prefix = L"ScreenShot";
 			}
-			if (!a_override.empty()) {
-				result.folder = a_override;
-			} else if (base.has_parent_path()) {
+			if (base.has_parent_path()) {
 				result.folder = base.is_absolute() ? base.parent_path() : a_gameDir / base.parent_path();
 			} else {
 				result.folder = a_gameDir;
@@ -195,7 +193,7 @@ namespace Mal0SC::Output
 
 		const auto mal0Dir = MyGamesMal0();
 		const auto gameDir = std::filesystem::current_path();
-		const auto shot = NextScreenshotName(gameDir, config.outputDir);
+		const auto shot = NextScreenshotName(gameDir);
 		const auto pictureDir = shot.folder;
 		const auto name = shot.stem;
 		const auto texture = shot.texture;

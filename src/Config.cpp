@@ -74,7 +74,10 @@ namespace Mal0SC
 				} else if (key == "slogfile") {
 					logFile = Paths::FromText(value);
 				} else if (key == "soutputfolder") {
-					outputDir = Paths::FromText(value);
+					// Removed in 0.1.2: Mal0's album (4.37.0) only deletes pictures that are where she puts them.
+					if (!value.empty()) {
+						logger::warn("ini: sOutputFolder is no longer used, pictures go where Mal0 puts her own");
+					}
 				} else if (key == "bloadingscreens") {
 					loadingScreens = ToBool(value);
 				} else if (key == "itiltdirection") {
@@ -106,8 +109,8 @@ namespace Mal0SC
 			logFile = myGames / "SKSE" / "Mal0.log";
 		}
 
-		logger::info("settings: enabled {}, skip on 1.6.1170 {}, Mal0 log {}, pictures to {}, loading screens {}, tilt direction {}, settle {} frames, hide HUD {}, hide props {}, notify {}, poll {} ms, nudge {}, rotation convention {}, debug {}",
-			enabled, skipOnSupportedGame, Paths::Utf8(logFile), outputDir.empty() ? "the game folder (her way)"s : Paths::Utf8(outputDir), loadingScreens, tiltDirection, settleFrames, hideHud, hideProps, notify, pollMs, forwardNudge, rotationConvention, debug);
+		logger::info("settings: enabled {}, skip on 1.6.1170 {}, Mal0 log {}, loading screens {}, tilt direction {}, settle {} frames, hide HUD {}, hide props {}, notify {}, poll {} ms, nudge {}, rotation convention {}, debug {}",
+			enabled, skipOnSupportedGame, Paths::Utf8(logFile), loadingScreens, tiltDirection, settleFrames, hideHud, hideProps, notify, pollMs, forwardNudge, rotationConvention, debug);
 	}
 
 	Config::Mal0Settings Config::ReadMal0Settings()
