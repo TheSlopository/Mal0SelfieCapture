@@ -95,7 +95,11 @@ jobs:
 
       - name: Zip for release
         if: startsWith(github.ref, 'refs/tags/v')
-        run: Compress-Archive -Path build/release/dist/* -DestinationPath "${{ steps.version.outputs.name }}.zip"
+        # The PDB is only for reading crash logs and is most of the size: it stays in the build artifact above.
+        shell: pwsh
+        run: |
+          Get-ChildItem build/release/dist -Recurse -Filter *.pdb | Remove-Item
+          Compress-Archive -Path build/release/dist/* -DestinationPath "${{ steps.version.outputs.name }}.zip"
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
